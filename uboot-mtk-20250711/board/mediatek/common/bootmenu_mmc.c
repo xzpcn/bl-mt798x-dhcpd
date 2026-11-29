@@ -7,6 +7,9 @@
 
 #include "bootmenu_common.h"
 #include "autoboot_helper.h"
+#include <env.h>
+#include <linux/kernel.h>
+#include <linux/string.h>
 #include <failsafe/cprint.h>
 #include "mmc_helper.h"
 #include "bsp_conf.h"
@@ -213,12 +216,86 @@ int board_save_bsp_conf(const struct mtk_bsp_conf_data *bspconf, uint32_t index)
 }
 #endif
 
+
+/*
+ * Environment migration for boards that replace another bootloader.
+ * Only the JDCloud RE-CP-03 build enters the branch (checked at run time via
+ * CONFIG_DEFAULT_DEVICE_TREE, a compile-time constant per board).
+ */
+#define JDCLOUD_ENV_MARKER	"jdcloud_env_compat"
+
+static void jdcloud_env_bootstrap(void)
+{
+	const char *bootcmd, *layout;
+	int fit_layout;
+
+	if (env_get(JDCLOUD_ENV_MARKER))
+		return;
+
+	bootcmd = env_get("bootcmd");
+
+	if (bootcmd && strcmp(bootcmd, "glbtn ; mtkboardboot") &&
+	    !env_get("jdcloud_bootcmd_bak"))
+		env_set("jdcloud_bootcmd_bak", bootcmd);
+
+	/*
+	 * lgs' board_boot_default() boots "production" (FIT) only when this
+	 * variable is 1 and "kernel" (legacy .bin) when it is 0.  Pin the FIT
+	 * slot when missing so the same environment keeps booting the .itb even
+	 * after flashing a vendored U-Boot back.
+	 */
+	if (!env_get("dual_boot.current_slot"))
+		env_set("dual_boot.current_slot", "1");
+
+	if (!bootcmd || strcmp(bootcmd, "glbtn ; mtkboardboot")) {
+		printf("Environment migration: bootcmd = glbtn ; mtkboardboot (was: %s)\n",
+		       bootcmd ? bootcmd : "<unset>");
+		if (env_set("bootcmd", "glbtn ; mtkboardboot")) {
+			printf("Warning: failed to update bootcmd\n");
+			return;
+		}
+	}
+
+	/*
+	 * fdt_chosen() installs env bootargs as the kernel command line and
+	 * CONFIG_MTK_FDT_BOOTARGS_FALLBACK is off, so pin the FIT root device
+	 * only when the FIT layout is active.
+	 */
+	layout = env_get("boot_layout");
+	fit_layout = (!layout || strcmp(layout, "legacy")) &&
+		     (!env_get("dual_boot.current_slot") ||
+		      strcmp(env_get("dual_boot.current_slot"), "0"));
+
+	if (fit_layout &&
+	    (!env_get("bootargs") || !strstr(env_get("bootargs"), "fit0"))) {
+		printf("Environment migration: bootargs = root=/dev/fit0 rootwait\n");
+		if (env_set("bootargs", "root=/dev/fit0 rootwait"))
+			printf("Warning: failed to update bootargs\n");
+	}
+
+	if (!env_get("ipaddr"))
+		env_set("ipaddr", "192.168.1.1");
+	if (!env_get("netmask"))
+		env_set("netmask", "255.255.255.0");
+
+	env_set("bootdelay", "1");
+	env_set(JDCLOUD_ENV_MARKER, "1");
+
+	if (env_save())
+		printf("Warning: failed to save the migrated environment\n");
+}
+
 int board_late_init(void)
 {
 	if (IS_ENABLED(CONFIG_MTK_BSPCONF_SUPPORT)) {
 		generic_mmc_import_bsp_conf();
 		import_bsp_conf_bl2(CONFIG_TEXT_BASE);
 	}
+
+#ifdef CONFIG_DEFAULT_DEVICE_TREE
+	if (!strcmp(CONFIG_DEFAULT_DEVICE_TREE, "mt7986a-jdcloud_re-cp-03"))
+		jdcloud_env_bootstrap();
+#endif
 
 	return 0;
 }

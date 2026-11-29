@@ -1231,12 +1231,6 @@ int mmc_boot_image(u32 dev, bool do_boot)
 	if (IS_ENABLED(CONFIG_MTK_DUAL_BOOT))
 		return mmc_dual_boot(dev, do_boot);
 
-	/*
-	 * Mirror the vendor dual-boot selector so one image boots the same thing
-	 * lgs' U-Boot would: slot 0 -> legacy image in "kernel", slot 1 -> FIT in
-	 * "production".  Without the variable the compiled-in preference applies
-	 * (CONFIG_MTK_MMC_BOOT_PRODUCTION_FIRST -> FIT first).
-	 */
 	slot_str = env_get("dual_boot.current_slot");
 	if (slot_str && !strcmp(slot_str, "0")) {
 		part_primary = PART_KERNEL_NAME;
@@ -1403,10 +1397,7 @@ static int mmc_upgrade_image_itb(u32 dev, const void *data, size_t size,
 		return ret;
 
 	if (!do_dual_boot_post) {
-		/*
-		 * Installing a FIT makes "production" the active layout, so the next
-		 * boot does not keep preferring a leftover legacy image in "kernel".
-		 */
+		/* Installing a FIT makes "production" the active layout. */
 		env_set("dual_boot.current_slot", "1");
 		env_save();
 	}
