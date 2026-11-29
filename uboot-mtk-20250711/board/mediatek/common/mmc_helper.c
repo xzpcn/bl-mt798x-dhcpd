@@ -1219,6 +1219,39 @@ static int mmc_dual_boot(u32 dev, bool do_boot)
 	return ret;
 }
 
+
+/*
+ * The kernel command line is taken from env "bootargs" (see boot/fdt_support.c
+ * fdt_chosen()).  A FIT needs "root=/dev/fit0", while the legacy layout needs
+ * the PARTUUID of the rootfs partition, so set the right one for the layout we
+ * are about to boot instead of reusing whatever a previous install left there.
+ */
+static void mmc_apply_layout_bootargs(u32 dev, const char *part)
+{
+	struct disk_partition dpart;
+	struct mmc *mmc;
+	char buf[128];
+
+	if (!strcmp(part, PART_PRODUCTION_NAME)) {
+		env_set("bootargs", "root=/dev/fit0 rootwait");
+		return;
+	}
+
+	mmc = _mmc_get_dev(dev, 0, false);
+	if (!mmc)
+		return;
+
+	if (!IS_ENABLED(CONFIG_PARTITION_UUIDS))
+		return;
+
+	if (_mmc_find_part(mmc, PART_ROOTFS_NAME, &dpart, false))
+		return;
+
+	snprintf(buf, sizeof(buf), "root=PARTUUID=%s rootwait",
+		 disk_partition_uuid(&dpart));
+	env_set("bootargs", buf);
+}
+
 int mmc_boot_image(u32 dev, bool do_boot)
 {
 	const char *part_primary, *part_secondary;
@@ -1264,6 +1297,7 @@ int mmc_boot_image(u32 dev, bool do_boot)
 		}
 	}
 
+	mmc_apply_layout_bootargs(dev, part_primary);
 	ret = boot_from_mmc_partition(dev, 0, part_primary, do_boot);
 	if (ret) {
 		/*
@@ -1274,6 +1308,7 @@ int mmc_boot_image(u32 dev, bool do_boot)
 		 */
 		printf("Booting from '%s' failed (%d), trying '%s' ...\n",
 		       part_primary, ret, part_secondary);
+		mmc_apply_layout_bootargs(dev, part_secondary);
 		ret = boot_from_mmc_partition(dev, 0, part_secondary, do_boot);
 	}
 
