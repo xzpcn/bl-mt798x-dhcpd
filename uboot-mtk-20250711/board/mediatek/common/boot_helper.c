@@ -199,7 +199,7 @@ int boot_from_mem(ulong data_load_addr)
 	for (i = 0; i < bootconf_list.used; i++)
 		len += strlen(bootconf_list.confs[i]) + 1;
 
-	if (use_stock_bootconf)
+	if (use_stock_bootconf && bootconf_stock)
 		len += strlen(bootconf_stock) + 1;
 
 	cmd = calloc(1, len);
@@ -211,7 +211,7 @@ int boot_from_mem(ulong data_load_addr)
 
 	p = cmd + snprintf(cmd, len, "bootm 0x%lx", data_load_addr);
 
-	if (use_stock_bootconf)
+	if (use_stock_bootconf && bootconf_stock)
 		p += snprintf(p, len - (p - cmd), "#%s", bootconf_stock);
 
 	for (i = 0; i < bootconf_list.used; i++)
@@ -219,7 +219,7 @@ int boot_from_mem(ulong data_load_addr)
 
 	p = strchr(cmd, '#');
 	if (p) {
-		if (!strcmp(p + 1, bootconf_stock))
+		if (bootconf_stock && !strcmp(p + 1, bootconf_stock))
 			*p = 0;
 		else
 			printf("bootconf: %s\n", p + 1);

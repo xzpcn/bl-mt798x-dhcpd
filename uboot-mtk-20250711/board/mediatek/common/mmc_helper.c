@@ -1234,6 +1234,7 @@ static void mmc_apply_layout_bootargs(u32 dev, const char *part)
 
 	if (!strcmp(part, PART_PRODUCTION_NAME)) {
 		env_set("bootargs", "root=/dev/fit0 rootwait");
+		env_set("bootconf", "config-1");
 		printf("boot: FIT layout in '%s', bootargs=root=/dev/fit0 rootwait\n",
 		       part);
 		return;
