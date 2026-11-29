@@ -105,16 +105,35 @@ int mtk_board_get_fit_conf_info(const char *name, const char **retdesc)
 
 static void jdcloud_env_bootstrap(void)
 {
-	const char *bootcmd;
+	const char *bootcmd, *layout;
+	int fit_layout;
 
 	if (env_get(JDCLOUD_ENV_MARKER))
 		return;
 
 	bootcmd = env_get("bootcmd");
-	if (!bootcmd || strcmp(bootcmd, "mtkboardboot")) {
-		printf("Environment migration: bootcmd = mtkboardboot (was: %s)\n",
+
+	/*
+	 * Keep the previous bootcmd so switching back to another U-Boot (for
+	 * example lgs' FIT build) can be undone with one setenv.
+	 */
+	if (bootcmd && strcmp(bootcmd, "glbtn ; mtkboardboot") &&
+	    !env_get("jdcloud_bootcmd_bak"))
+		env_set("jdcloud_bootcmd_bak", bootcmd);
+
+	/*
+	 * lgs' board_boot_default() picks "production" (mainline FIT) only when
+	 * this variable is 1 and "kernel" (legacy .bin) when it is 0.  Pin the
+	 * FIT slot when it is missing so the same environment keeps booting the
+	 * .itb after flashing a vendored U-Boot back.
+	 */
+	if (!env_get("dual_boot.current_slot"))
+		env_set("dual_boot.current_slot", "1");
+
+	if (!bootcmd || strcmp(bootcmd, "glbtn ; mtkboardboot")) {
+		printf("Environment migration: bootcmd = glbtn ; mtkboardboot (was: %s)\n",
 		       bootcmd ? bootcmd : "<unset>");
-		if (env_set("bootcmd", "mtkboardboot")) {
+		if (env_set("bootcmd", "glbtn ; mtkboardboot")) {
 			printf("Warning: failed to update bootcmd\n");
 			return;
 		}
@@ -126,14 +145,16 @@ static void jdcloud_env_bootstrap(void)
 	 * this build, so a foreign value (or none at all) would deny the FIT
 	 * its root device.  Pin the OpenWrt/ImmortalWrt layout once.
 	 */
-	if (!env_get("bootargs") || !strstr(env_get("bootargs"), "fit0")) {
+	layout = env_get("boot_layout");
+	fit_layout = (!layout || strcmp(layout, "legacy")) &&
+		     (!env_get("dual_boot.current_slot") ||
+		      strcmp(env_get("dual_boot.current_slot"), "0"));
+
+	if (fit_layout && (!env_get("bootargs") || !strstr(env_get("bootargs"), "fit0"))) {
 		printf("Environment migration: bootargs = root=/dev/fit0 rootwait\n");
 		if (env_set("bootargs", "root=/dev/fit0 rootwait"))
 			printf("Warning: failed to update bootargs\n");
 	}
-
-	if (!env_get("bootconf"))
-		env_set("bootconf", "config-1");
 
 	/* Only the failsafe web UI needs these; keep whatever the user set. */
 	if (!env_get("ipaddr"))

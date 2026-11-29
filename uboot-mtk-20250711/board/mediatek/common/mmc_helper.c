@@ -1222,7 +1222,7 @@ static int mmc_dual_boot(u32 dev, bool do_boot)
 int mmc_boot_image(u32 dev, bool do_boot)
 {
 	const char *part_primary, *part_secondary;
-	const char *layout;
+	const char *layout, *slot_str;
 	int ret;
 
 	bootargs_reset();
@@ -1231,8 +1231,21 @@ int mmc_boot_image(u32 dev, bool do_boot)
 	if (IS_ENABLED(CONFIG_MTK_DUAL_BOOT))
 		return mmc_dual_boot(dev, do_boot);
 
-	if (IS_ENABLED(CONFIG_MTK_MMC_BOOT_PRODUCTION_FIRST) ||
-	    strcmp(CONFIG_MTK_DEFAULT_FIT_BOOT_CONF, "")) {
+	/*
+	 * Mirror the vendor dual-boot selector so one image boots the same thing
+	 * lgs' U-Boot would: slot 0 -> legacy image in "kernel", slot 1 -> FIT in
+	 * "production".  Without the variable the compiled-in preference applies
+	 * (CONFIG_MTK_MMC_BOOT_PRODUCTION_FIRST -> FIT first).
+	 */
+	slot_str = env_get("dual_boot.current_slot");
+	if (slot_str && !strcmp(slot_str, "0")) {
+		part_primary = PART_KERNEL_NAME;
+		part_secondary = PART_PRODUCTION_NAME;
+	} else if (slot_str && !strcmp(slot_str, "1")) {
+		part_primary = PART_PRODUCTION_NAME;
+		part_secondary = PART_KERNEL_NAME;
+	} else if (IS_ENABLED(CONFIG_MTK_MMC_BOOT_PRODUCTION_FIRST) ||
+		   strcmp(CONFIG_MTK_DEFAULT_FIT_BOOT_CONF, "")) {
 		part_primary = PART_PRODUCTION_NAME;
 		part_secondary = PART_KERNEL_NAME;
 	} else {
@@ -1389,6 +1402,15 @@ static int mmc_upgrade_image_itb(u32 dev, const void *data, size_t size,
 	if (ret)
 		return ret;
 
+	if (!do_dual_boot_post) {
+		/*
+		 * Installing a FIT makes "production" the active layout, so the next
+		 * boot does not keep preferring a leftover legacy image in "kernel".
+		 */
+		env_set("dual_boot.current_slot", "1");
+		env_save();
+	}
+
 	if (do_dual_boot_post) {
 #ifdef CONFIG_MTK_DUAL_BOOT_SHARED_ROOTFS_DATA
 		if (!IS_ENABLED(CONFIG_MTK_DUAL_BOOT_RESERVE_ROOTFS_DATA)) {
@@ -1457,6 +1479,10 @@ static int mmc_upgrade_image_tar(u32 dev, const void *data, size_t size,
 
 	if (do_dual_boot_post)
 		return mmc_dual_boot_post_upgrade(dev, slot);
+
+	/* Installing the kernel/rootfs layout makes slot 0 (legacy) active. */
+	env_set("dual_boot.current_slot", "0");
+	env_save();
 
 	return 0;
 }
