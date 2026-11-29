@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       MODEL:
-        description: 'Model selection (board name, "all", or "all-mt7981/7986/7987/7988")'
+        description: 'Model selection (board name, "all", or “mt7986_jdcloud_re-cp-03”, "all-mt7981/7986/7987/7988")'
         required: true
         default: 'all'
         type: string
@@ -80,7 +80,7 @@ on:
       REPO_URL:
         description: 'Source repository'
         required: true
-        default: 'https://github.com/Yuzhii0718/bl-mt798x-dhcpd'
+        default: 'https://github.com/xzpcn/bl-mt798x-dhcpd'
         type: string
       REPO_BRANCH:
         description: 'Repository branch'
