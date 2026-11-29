@@ -11,6 +11,7 @@
 #include <linux/mtd/mtd.h>
 #include <linux/types.h>
 #include <linux/sizes.h>
+#include <linux/string.h>
 #include <linux/compat.h>
 #include <linux/kernel.h>
 #include <u-boot/crc.h>
@@ -1221,6 +1222,7 @@ static int mmc_dual_boot(u32 dev, bool do_boot)
 int mmc_boot_image(u32 dev, bool do_boot)
 {
 	const char *part_primary, *part_secondary;
+	const char *layout;
 	int ret;
 
 	bootargs_reset();
@@ -1229,7 +1231,8 @@ int mmc_boot_image(u32 dev, bool do_boot)
 	if (IS_ENABLED(CONFIG_MTK_DUAL_BOOT))
 		return mmc_dual_boot(dev, do_boot);
 
-	if (strcmp(CONFIG_MTK_DEFAULT_FIT_BOOT_CONF, "")) {
+	if (IS_ENABLED(CONFIG_MTK_MMC_BOOT_PRODUCTION_FIRST) ||
+	    strcmp(CONFIG_MTK_DEFAULT_FIT_BOOT_CONF, "")) {
 		part_primary = PART_PRODUCTION_NAME;
 		part_secondary = PART_KERNEL_NAME;
 	} else {
@@ -1237,9 +1240,35 @@ int mmc_boot_image(u32 dev, bool do_boot)
 		part_secondary = PART_PRODUCTION_NAME;
 	}
 
+	/*
+	 * boot_layout overrides the compiled-in preference, mirroring the
+	 * dual-boot slot switch of the vendor U-Boot:
+	 *   boot_layout=fit    -> OpenWrt/ImmortalWrt FIT in "production"
+	 *   boot_layout=legacy -> legacy image in "kernel"/"rootfs"
+	 */
+	layout = env_get("boot_layout");
+	if (layout) {
+		if (!strcmp(layout, "legacy")) {
+			part_primary = PART_KERNEL_NAME;
+			part_secondary = PART_PRODUCTION_NAME;
+		} else if (!strcmp(layout, "fit")) {
+			part_primary = PART_PRODUCTION_NAME;
+			part_secondary = PART_KERNEL_NAME;
+		}
+	}
+
 	ret = boot_from_mmc_partition(dev, 0, part_primary, do_boot);
-	if (ret == -ENODEV)
+	if (ret) {
+		/*
+		 * Do not stop at the first failure: the OpenWrt/ImmortalWrt FIT
+		 * lives in "production" while the vendor layout keeps a legacy
+		 * image in "kernel".  A present but unusable partition must not
+		 * leave the board without a bootable candidate.
+		 */
+		printf("Booting from '%s' failed (%d), trying '%s' ...\n",
+		       part_primary, ret, part_secondary);
 		ret = boot_from_mmc_partition(dev, 0, part_secondary, do_boot);
+	}
 
 	return ret;
 }

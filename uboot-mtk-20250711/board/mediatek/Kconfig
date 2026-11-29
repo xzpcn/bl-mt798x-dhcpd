@@ -437,6 +437,18 @@ config MTK_FW_ENCRYPT_VIA_OPTEE
 
 endif # MTK_FW_ENCRYPT
 
+config MTK_MMC_BOOT_PRODUCTION_FIRST
+	bool "Prefer the OpenWrt FIT image in the production partition"
+	default n
+	depends on ARCH_MEDIATEK
+	help
+	  On eMMC devices the OpenWrt/ImmortalWrt FIT image (kernel, device
+	  tree and rootfs in a single blob) is stored in the GPT partition
+	  named "production", while the vendor layout keeps a legacy image in
+	  "kernel".  Enable this to boot "production" first and to fall back to
+	  "kernel" whenever it is missing or fails to boot, so one U-Boot image
+	  can start both firmware formats.
+
 menuconfig MTK_DUAL_BOOT
 	bool "Enable A/B System Updates"
 	help

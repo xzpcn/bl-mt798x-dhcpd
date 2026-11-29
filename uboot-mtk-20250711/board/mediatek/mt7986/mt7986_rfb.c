@@ -6,7 +6,10 @@
 
 #include <asm/io.h>
 #include <asm/global_data.h>
+#include <env.h>
+#include <linux/kernel.h>
 #include <linux/sizes.h>
+#include <linux/string.h>
 #include <linux/types.h>
 
 DECLARE_GLOBAL_DATA_PTR;
@@ -80,4 +83,55 @@ int mtk_board_get_fit_conf_info(const char *name, const char **retdesc)
 
 	(*retdesc) = NULL;
 	return -1;
+}
+
+/*
+ * Environment migration for boards that replace another bootloader.
+ *
+ * A stored environment written by a different U-Boot (for example a dual-boot
+ * build that selected a FIT slot through its own variables) is still used after
+ * this image is flashed, and its bootcmd may reference commands that do not
+ * exist here.  Once per installation, point such an environment at the built-in
+ * boot flow so both layouts stay reachable:
+ *
+ *   production      -> OpenWrt/ImmortalWrt FIT (.itb): kernel + DTB + rootfs
+ *   kernel/rootfs   -> legacy image (.bin)
+ *
+ * mtkboardboot goes through board_boot_default() -> generic_mmc_boot_image(),
+ * which tries "production" first (CONFIG_MTK_MMC_BOOT_PRODUCTION_FIRST) and
+ * falls back to "kernel"; the boot_layout variable selects the other order.
+ */
+#define JDCLOUD_ENV_MARKER	"jdcloud_env_compat"
+
+static void jdcloud_env_bootstrap(void)
+{
+	const char *bootcmd;
+
+	if (env_get(JDCLOUD_ENV_MARKER))
+		return;
+
+	bootcmd = env_get("bootcmd");
+	if (!bootcmd ||
+	    (!strstr(bootcmd, "mtkboardboot") && !strstr(bootcmd, "boot_production"))) {
+		printf("Environment migration: bootcmd set to mtkboardboot\n");
+		if (env_set("bootcmd", "mtkboardboot")) {
+			printf("Warning: failed to update bootcmd\n");
+			return;
+		}
+	}
+
+	env_set("bootdelay", "1");
+	env_set(JDCLOUD_ENV_MARKER, "1");
+
+	if (env_save())
+		printf("Warning: failed to save the migrated environment\n");
+}
+
+int board_late_init(void)
+{
+#ifdef CONFIG_DEFAULT_DEVICE_TREE
+	if (!strcmp(CONFIG_DEFAULT_DEVICE_TREE, "mt7986a-jdcloud_re-cp-03"))
+		jdcloud_env_bootstrap();
+#endif
+	return 0;
 }
