@@ -16,7 +16,7 @@ on:
       MODEL:
         description: 'Model selection (board name, "all", or “mt7986_jdcloud_re-cp-03”, "all-mt7981/7986/7987/7988")'
         required: true
-        default: 'all'
+        default: 'mt7986_jdcloud_re-cp-03'
         type: string
       FIP_VERSION: 
         description: 'FIP version selection ("all" option is only for single model builds)'
@@ -65,7 +65,7 @@ on:
       SIMG:
         description: 'Enable SIMG packaging'
         required: false
-        default: 'false'
+        default: 'true'
         type: boolean
       COMPRESS_FIP:
         description: 'Compress FIP images (XZ)'
