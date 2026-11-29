@@ -104,8 +104,9 @@ CONFIG_ENV_OFFSET=0x400000
 CONFIG_ENV_OFFSET_REDUND=0x440000
 CONFIG_SYS_REDUNDAND_ENVIRONMENT=y
 
-# jdcloud re-cp-03: start the OpenWrt/ImmortalWrt FIT from "production",
-# fall back to the legacy image in "kernel", and migrate a foreign environment
-# once so a bootloader switch cannot leave the board bootless.
+# jdcloud re-cp-03: boot the OpenWrt/ImmortalWrt FIT from "production", fall
+# back to the legacy image in "kernel", migrate a foreign environment once and
+# keep the failsafe web UI (DHCP) reachable if a boot attempt fails.
 CONFIG_BOARD_LATE_INIT=y
 CONFIG_MTK_MMC_BOOT_PRODUCTION_FIRST=y
+CONFIG_MTK_DHCPD=y

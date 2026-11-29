@@ -111,14 +111,20 @@ static void jdcloud_env_bootstrap(void)
 		return;
 
 	bootcmd = env_get("bootcmd");
-	if (!bootcmd ||
-	    (!strstr(bootcmd, "mtkboardboot") && !strstr(bootcmd, "boot_production"))) {
-		printf("Environment migration: bootcmd set to mtkboardboot\n");
+	if (!bootcmd || strcmp(bootcmd, "mtkboardboot")) {
+		printf("Environment migration: bootcmd = mtkboardboot (was: %s)\n",
+		       bootcmd ? bootcmd : "<unset>");
 		if (env_set("bootcmd", "mtkboardboot")) {
 			printf("Warning: failed to update bootcmd\n");
 			return;
 		}
 	}
+
+	/* Only the failsafe web UI needs these; keep whatever the user set. */
+	if (!env_get("ipaddr"))
+		env_set("ipaddr", "192.168.1.1");
+	if (!env_get("netmask"))
+		env_set("netmask", "255.255.255.0");
 
 	env_set("bootdelay", "1");
 	env_set(JDCLOUD_ENV_MARKER, "1");
