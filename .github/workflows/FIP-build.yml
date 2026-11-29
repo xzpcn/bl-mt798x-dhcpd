@@ -85,7 +85,7 @@ on:
       REPO_BRANCH:
         description: 'Repository branch'
         required: true
-        default: 'auto'
+        default: 'master'
         type: string
       ssh:
         description: 'SSH connection to Actions'
