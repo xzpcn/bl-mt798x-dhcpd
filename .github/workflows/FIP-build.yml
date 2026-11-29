@@ -65,7 +65,7 @@ on:
       SIMG:
         description: 'Enable SIMG packaging'
         required: false
-        default: 'true'
+        default: 'false'
         type: boolean
       COMPRESS_FIP:
         description: 'Compress FIP images (XZ)'
