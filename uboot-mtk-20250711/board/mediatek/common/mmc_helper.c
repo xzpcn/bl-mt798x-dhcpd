@@ -1234,6 +1234,8 @@ static void mmc_apply_layout_bootargs(u32 dev, const char *part)
 
 	if (!strcmp(part, PART_PRODUCTION_NAME)) {
 		env_set("bootargs", "root=/dev/fit0 rootwait");
+		printf("boot: FIT layout in '%s', bootargs=root=/dev/fit0 rootwait\n",
+		       part);
 		return;
 	}
 
@@ -1250,6 +1252,8 @@ static void mmc_apply_layout_bootargs(u32 dev, const char *part)
 	snprintf(buf, sizeof(buf), "root=PARTUUID=%s rootwait",
 		 disk_partition_uuid(&dpart));
 	env_set("bootargs", buf);
+	printf("boot: legacy layout, rootfs uuid=%s, bootargs=%s\n",
+	       disk_partition_uuid(&dpart), buf);
 }
 
 int mmc_boot_image(u32 dev, bool do_boot)
@@ -1297,6 +1301,9 @@ int mmc_boot_image(u32 dev, bool do_boot)
 		}
 	}
 
+	printf("boot: slot=%s boot_layout=%s -> primary '%s'\n",
+	       slot_str ? slot_str : "<unset>",
+	       layout ? layout : "<unset>", part_primary);
 	mmc_apply_layout_bootargs(dev, part_primary);
 	ret = boot_from_mmc_partition(dev, 0, part_primary, do_boot);
 	if (ret) {
