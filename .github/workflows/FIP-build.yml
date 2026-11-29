@@ -14,9 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       MODEL:
-        description: 'Model selection (board name, "all", or “mt7986_jdcloud_re-cp-03”, "all-mt7981/7986/7987/7988")'
+        description: 'Model selection (board name, "all", or “jdcloud_re-cp-03”, "all-mt7981/7986/7987/7988")'
         required: true
-        default: 'mt7986_jdcloud_re-cp-03'
+        default: 'jdcloud_re-cp-03'
         type: string
       FIP_VERSION: 
         description: 'FIP version selection ("all" option is only for single model builds)'
