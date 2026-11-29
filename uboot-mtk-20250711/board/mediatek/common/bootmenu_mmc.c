@@ -7,9 +7,11 @@
 
 #include "bootmenu_common.h"
 #include "autoboot_helper.h"
+#include <blk.h>
 #include <env.h>
 #include <linux/kernel.h>
 #include <linux/string.h>
+#include <part.h>
 #include <failsafe/cprint.h>
 #include "mmc_helper.h"
 #include "bsp_conf.h"
@@ -285,6 +287,45 @@ static void jdcloud_env_bootstrap(void)
 		printf("Warning: failed to save the migrated environment\n");
 }
 
+static void jdcloud_boot_plan_report(void)
+{
+	const char *slot = env_get("dual_boot.current_slot");
+	const char *layout = env_get("boot_layout");
+	const char *args = env_get("bootargs");
+	struct disk_partition dpart;
+	struct blk_desc *desc;
+	int has_p = -1, has_k = -1, has_r = -1;
+
+	desc = blk_get_devnum_by_type(IF_TYPE_MMC, MMC_DEV_INDEX);
+	if (desc) {
+		has_p = part_get_info_by_name(desc, "production", &dpart);
+		has_k = part_get_info_by_name(desc, "kernel", &dpart);
+		has_r = part_get_info_by_name(desc, "rootfs", &dpart);
+	}
+
+	printf("boot-plan: slot=%s layout=%s bootargs=%s\n",
+	       slot ? slot : "<unset>", layout ? layout : "<unset>",
+	       args ? args : "<unset>");
+	printf("boot-plan: production=%s kernel=%s rootfs=%s\n",
+	       has_p >= 0 ? "present" : "MISSING",
+	       has_k >= 0 ? "present" : "MISSING",
+	       has_r >= 0 ? "present" : "MISSING");
+
+	if (desc) {
+		static u8 hdr[512] __attribute__((aligned(512)));
+
+		if (!part_get_info_by_name(desc, "production", &dpart) &&
+		    blk_dread(desc, dpart.start, 1, hdr) > 0)
+			printf("boot-plan: production magic=%02x%02x%02x%02x\n",
+			       hdr[0], hdr[1], hdr[2], hdr[3]);
+
+		if (!part_get_info_by_name(desc, "kernel", &dpart) &&
+		    blk_dread(desc, dpart.start, 1, hdr) > 0)
+			printf("boot-plan: kernel magic=%02x%02x%02x%02x\n",
+			       hdr[0], hdr[1], hdr[2], hdr[3]);
+	}
+}
+
 int board_late_init(void)
 {
 	if (IS_ENABLED(CONFIG_MTK_BSPCONF_SUPPORT)) {
@@ -293,8 +334,10 @@ int board_late_init(void)
 	}
 
 #ifdef CONFIG_DEFAULT_DEVICE_TREE
-	if (!strcmp(CONFIG_DEFAULT_DEVICE_TREE, "mt7986a-jdcloud_re-cp-03"))
+	if (!strcmp(CONFIG_DEFAULT_DEVICE_TREE, "mt7986a-jdcloud_re-cp-03")) {
 		jdcloud_env_bootstrap();
+		jdcloud_boot_plan_report();
+	}
 #endif
 
 	return 0;
