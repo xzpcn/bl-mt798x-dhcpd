@@ -1,0 +1,251 @@
+name: Apply jdcloud FIT-boot patch (one shot)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apply-jdcloud-fit-boot
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Apply patch, verify, commit, push
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if grep -q 'MTK_MMC_BOOT_PRODUCTION_FIRST' uboot-mtk-20250711/board/mediatek/Kconfig; then
+            echo 'Already applied - nothing to do.'
+            exit 0
+          fi
+
+          cat > /tmp/jdcloud-fit-boot.patch <<'PATCH_EOF'
+          diff --git a/uboot-mtk-20250711/board/mediatek/Kconfig b/uboot-mtk-20250711/board/mediatek/Kconfig
+          --- a/uboot-mtk-20250711/board/mediatek/Kconfig
+          +++ b/uboot-mtk-20250711/board/mediatek/Kconfig
+          @@ -437,6 +437,18 @@
+           
+           endif # MTK_FW_ENCRYPT
+           
+          +config MTK_MMC_BOOT_PRODUCTION_FIRST
+          +	bool "Prefer the OpenWrt FIT image in the production partition"
+          +	default n
+          +	depends on ARCH_MEDIATEK
+          +	help
+          +	  On eMMC devices the OpenWrt/ImmortalWrt FIT image (kernel, device
+          +	  tree and rootfs in a single blob) is stored in the GPT partition
+          +	  named "production", while the vendor layout keeps a legacy image in
+          +	  "kernel".  Enable this to boot "production" first and to fall back to
+          +	  "kernel" whenever it is missing or fails to boot, so one U-Boot image
+          +	  can start both firmware formats.
+          +
+           menuconfig MTK_DUAL_BOOT
+           	bool "Enable A/B System Updates"
+           	help
+          diff --git a/uboot-mtk-20250711/board/mediatek/common/mmc_helper.c b/uboot-mtk-20250711/board/mediatek/common/mmc_helper.c
+          --- a/uboot-mtk-20250711/board/mediatek/common/mmc_helper.c
+          +++ b/uboot-mtk-20250711/board/mediatek/common/mmc_helper.c
+          @@ -11,6 +11,7 @@
+           #include <linux/mtd/mtd.h>
+           #include <linux/types.h>
+           #include <linux/sizes.h>
+          +#include <linux/string.h>
+           #include <linux/compat.h>
+           #include <linux/kernel.h>
+           #include <u-boot/crc.h>
+          @@ -1221,6 +1222,7 @@
+           int mmc_boot_image(u32 dev, bool do_boot)
+           {
+           	const char *part_primary, *part_secondary;
+          +	const char *layout;
+           	int ret;
+           
+           	bootargs_reset();
+          @@ -1229,7 +1231,8 @@
+           	if (IS_ENABLED(CONFIG_MTK_DUAL_BOOT))
+           		return mmc_dual_boot(dev, do_boot);
+           
+          -	if (strcmp(CONFIG_MTK_DEFAULT_FIT_BOOT_CONF, "")) {
+          +	if (IS_ENABLED(CONFIG_MTK_MMC_BOOT_PRODUCTION_FIRST) ||
+          +	    strcmp(CONFIG_MTK_DEFAULT_FIT_BOOT_CONF, "")) {
+           		part_primary = PART_PRODUCTION_NAME;
+           		part_secondary = PART_KERNEL_NAME;
+           	} else {
+          @@ -1237,9 +1240,35 @@
+           		part_secondary = PART_PRODUCTION_NAME;
+           	}
+           
+          +	/*
+          +	 * boot_layout overrides the compiled-in preference, mirroring the
+          +	 * dual-boot slot switch of the vendor U-Boot:
+          +	 *   boot_layout=fit    -> OpenWrt/ImmortalWrt FIT in "production"
+          +	 *   boot_layout=legacy -> legacy image in "kernel"/"rootfs"
+          +	 */
+          +	layout = env_get("boot_layout");
+          +	if (layout) {
+          +		if (!strcmp(layout, "legacy")) {
+          +			part_primary = PART_KERNEL_NAME;
+          +			part_secondary = PART_PRODUCTION_NAME;
+          +		} else if (!strcmp(layout, "fit")) {
+          +			part_primary = PART_PRODUCTION_NAME;
+          +			part_secondary = PART_KERNEL_NAME;
+          +		}
+          +	}
+          +
+           	ret = boot_from_mmc_partition(dev, 0, part_primary, do_boot);
+          -	if (ret == -ENODEV)
+          +	if (ret) {
+          +		/*
+          +		 * Do not stop at the first failure: the OpenWrt/ImmortalWrt FIT
+          +		 * lives in "production" while the vendor layout keeps a legacy
+          +		 * image in "kernel".  A present but unusable partition must not
+          +		 * leave the board without a bootable candidate.
+          +		 */
+          +		printf("Booting from '%s' failed (%d), trying '%s' ...\n",
+          +		       part_primary, ret, part_secondary);
+           		ret = boot_from_mmc_partition(dev, 0, part_secondary, do_boot);
+          +	}
+           
+           	return ret;
+           }
+          diff --git a/uboot-mtk-20250711/board/mediatek/mt7986/mt7986_rfb.c b/uboot-mtk-20250711/board/mediatek/mt7986/mt7986_rfb.c
+          --- a/uboot-mtk-20250711/board/mediatek/mt7986/mt7986_rfb.c
+          +++ b/uboot-mtk-20250711/board/mediatek/mt7986/mt7986_rfb.c
+          @@ -6,7 +6,10 @@
+           
+           #include <asm/io.h>
+           #include <asm/global_data.h>
+          +#include <env.h>
+          +#include <linux/kernel.h>
+           #include <linux/sizes.h>
+          +#include <linux/string.h>
+           #include <linux/types.h>
+           
+           DECLARE_GLOBAL_DATA_PTR;
+          @@ -82,3 +85,60 @@
+           	return -1;
+           }
+           
+          +/*
+          + * Environment migration for boards that replace another bootloader.
+          + *
+          + * A stored environment written by a different U-Boot (for example a dual-boot
+          + * build that selected a FIT slot through its own variables) is still used after
+          + * this image is flashed, and its bootcmd may reference commands that do not
+          + * exist here.  Once per installation, point such an environment at the built-in
+          + * boot flow so both layouts stay reachable:
+          + *
+          + *   production      -> OpenWrt/ImmortalWrt FIT (.itb): kernel + DTB + rootfs
+          + *   kernel/rootfs   -> legacy image (.bin)
+          + *
+          + * mtkboardboot goes through board_boot_default() -> generic_mmc_boot_image(),
+          + * which tries "production" first (CONFIG_MTK_MMC_BOOT_PRODUCTION_FIRST) and
+          + * falls back to "kernel"; the boot_layout variable selects the other order.
+          + */
+          +#define JDCLOUD_ENV_MARKER	"jdcloud_env_compat"
+          +
+          +static void jdcloud_env_bootstrap(void)
+          +{
+          +	const char *bootcmd;
+          +
+          +	if (env_get(JDCLOUD_ENV_MARKER))
+          +		return;
+          +
+          +	bootcmd = env_get("bootcmd");
+          +	if (!bootcmd || strcmp(bootcmd, "mtkboardboot")) {
+          +		printf("Environment migration: bootcmd = mtkboardboot (was: %s)\n",
+          +		       bootcmd ? bootcmd : "<unset>");
+          +		if (env_set("bootcmd", "mtkboardboot")) {
+          +			printf("Warning: failed to update bootcmd\n");
+          +			return;
+          +		}
+          +	}
+          +
+          +	/* Only the failsafe web UI needs these; keep whatever the user set. */
+          +	if (!env_get("ipaddr"))
+          +		env_set("ipaddr", "192.168.1.1");
+          +	if (!env_get("netmask"))
+          +		env_set("netmask", "255.255.255.0");
+          +
+          +	env_set("bootdelay", "1");
+          +	env_set(JDCLOUD_ENV_MARKER, "1");
+          +
+          +	if (env_save())
+          +		printf("Warning: failed to save the migrated environment\n");
+          +}
+          +
+          +int board_late_init(void)
+          +{
+          +#ifdef CONFIG_DEFAULT_DEVICE_TREE
+          +	if (!strcmp(CONFIG_DEFAULT_DEVICE_TREE, "mt7986a-jdcloud_re-cp-03"))
+          +		jdcloud_env_bootstrap();
+          +#endif
+          +	return 0;
+          +}
+          +
+          diff --git a/uboot-mtk-20250711/configs/mt7986_jdcloud_re-cp-03_defconfig b/uboot-mtk-20250711/configs/mt7986_jdcloud_re-cp-03_defconfig
+          --- a/uboot-mtk-20250711/configs/mt7986_jdcloud_re-cp-03_defconfig
+          +++ b/uboot-mtk-20250711/configs/mt7986_jdcloud_re-cp-03_defconfig
+          @@ -102,3 +102,10 @@
+           # CONFIG_PCIE_MEDIATEK is not set
+           CONFIG_POLLER=y
+           
+          +# jdcloud re-cp-03: boot the OpenWrt/ImmortalWrt FIT from "production", fall
+          +# back to the legacy image in "kernel", migrate a foreign environment once and
+          +# keep the failsafe web UI (DHCP) reachable if a boot attempt fails.
+          +CONFIG_BOARD_LATE_INIT=y
+          +CONFIG_MTK_MMC_BOOT_PRODUCTION_FIRST=y
+          +CONFIG_MTK_DHCPD=y
+          +
+          diff --git a/uboot-mtk-20250711/configs-fit/mt7986_jdcloud_re-cp-03_defconfig b/uboot-mtk-20250711/configs-fit/mt7986_jdcloud_re-cp-03_defconfig
+          --- a/uboot-mtk-20250711/configs-fit/mt7986_jdcloud_re-cp-03_defconfig
+          +++ b/uboot-mtk-20250711/configs-fit/mt7986_jdcloud_re-cp-03_defconfig
+          @@ -104,3 +104,10 @@
+           CONFIG_ENV_OFFSET_REDUND=0x440000
+           CONFIG_SYS_REDUNDAND_ENVIRONMENT=y
+           
+          +# jdcloud re-cp-03: boot the OpenWrt/ImmortalWrt FIT from "production", fall
+          +# back to the legacy image in "kernel", migrate a foreign environment once and
+          +# keep the failsafe web UI (DHCP) reachable if a boot attempt fails.
+          +CONFIG_BOARD_LATE_INIT=y
+          +CONFIG_MTK_MMC_BOOT_PRODUCTION_FIRST=y
+          +CONFIG_MTK_DHCPD=y
+          +
+          PATCH_EOF
+
+          echo '--- patch head ---'
+          head -n 3 /tmp/jdcloud-fit-boot.patch
+          echo "lines: $(wc -l < /tmp/jdcloud-fit-boot.patch)"
+
+          if git apply --check /tmp/jdcloud-fit-boot.patch; then
+            git apply /tmp/jdcloud-fit-boot.patch
+            echo 'applied with git apply'
+          elif patch -p1 --forward < /tmp/jdcloud-fit-boot.patch; then
+            echo 'applied with patch(1) fallback'
+          else
+            echo 'ERROR: patch did not apply cleanly - the tree differs from upstream master.' >&2
+            exit 1
+          fi
+
+          echo '--- verify ---'
+          grep -n 'MTK_MMC_BOOT_PRODUCTION_FIRST' uboot-mtk-20250711/board/mediatek/Kconfig
+          grep -n 'CONFIG_MTK_MMC_BOOT_PRODUCTION_FIRST' uboot-mtk-20250711/board/mediatek/common/mmc_helper.c
+          grep -n 'jdcloud_env_bootstrap' uboot-mtk-20250711/board/mediatek/mt7986/mt7986_rfb.c
+          grep -n 'CONFIG_MTK_DHCPD=y' uboot-mtk-20250711/configs/mt7986_jdcloud_re-cp-03_defconfig uboot-mtk-20250711/configs-fit/mt7986_jdcloud_re-cp-03_defconfig
+
+          git config user.name  'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'jdcloud re-cp-03: boot FIT from production, force mtkboardboot, DHCP failsafe'
+          git push origin HEAD:master
