@@ -120,6 +120,21 @@ static void jdcloud_env_bootstrap(void)
 		}
 	}
 
+	/*
+	 * fdt_chosen() (boot/fdt_support.c:386) installs env bootargs as the
+	 * kernel command line, and CONFIG_MTK_FDT_BOOTARGS_FALLBACK is off in
+	 * this build, so a foreign value (or none at all) would deny the FIT
+	 * its root device.  Pin the OpenWrt/ImmortalWrt layout once.
+	 */
+	if (!env_get("bootargs") || !strstr(env_get("bootargs"), "fit0")) {
+		printf("Environment migration: bootargs = root=/dev/fit0 rootwait\n");
+		if (env_set("bootargs", "root=/dev/fit0 rootwait"))
+			printf("Warning: failed to update bootargs\n");
+	}
+
+	if (!env_get("bootconf"))
+		env_set("bootconf", "config-1");
+
 	/* Only the failsafe web UI needs these; keep whatever the user set. */
 	if (!env_get("ipaddr"))
 		env_set("ipaddr", "192.168.1.1");
