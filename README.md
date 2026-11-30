@@ -1,3 +1,5 @@
+支持刷入lgs2007m的tar（kernel + rootfs）与FIT格式的固件；
+
 # ATF and u-boot for mt798x with DHCPD
 
 A modified version of hanwckf's U-Boot for MT798x by Yuzhii, with support for DHCPD and a beautiful web UI. (Builds available for versions 2025/SP1/SP2)
